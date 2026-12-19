@@ -35,7 +35,7 @@
 </head>
 <body>
 <main>
-  <h1>StickerMaler <small style="font-weight:400;font-size:.55em;opacity:.6">Fassung 3</small></h1>
+  <h1>StickerMaler <small style="font-weight:400;font-size:.55em;opacity:.6">Fassung 4</small></h1>
   <p class="sub">Macht aus einem Bild einen Sticker aus Ebenen für den Livery-Editor von CarX Drift Racing Online 2. Rechnet auf der Grafikkarte, es wird nichts hochgeladen.</p>
   <div class="views">
     <div class="view"><h2>Vorlage</h2><div id="drop"><canvas id="src" width="1400" height="1400"></canvas></div></div>
@@ -44,6 +44,7 @@
   <div class="bar">
     <label>Ebenen<input id="layers" type="number" min="10" max="3000" step="50" value="900"></label>
     <label>Formen<select id="shapes"><option value="rect">Ellipsen und Rechtecke</option><option value="ellipse">nur Ellipsen</option></select></label>
+    <label>Dateiname<input id="name" type="text" value="sticker" maxlength="60" spellcheck="false" style="width:200px"></label>
     <button id="start" disabled>Erzeugen</button>
     <button id="save" disabled>In Spielordner speichern</button>
     <button id="download" disabled>Datei herunterladen</button>

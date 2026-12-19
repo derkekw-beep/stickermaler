@@ -229,7 +229,9 @@ function toJson(p, N) {
   return JSON.stringify({ shapes }, null, 2);
 }
 
-const fileName = () => `${S.name}.gen${S.summary?.layers ?? 0}.json`;
+// Name aus dem Feld, ohne Zeichen, die Windows in Dateinamen nicht erlaubt
+const cleanName = () => ($("name").value.replace(/[\\/:*?"<>|\x00-\x1f]/g, "").replace(/\.+$/, "").trim() || "sticker");
+const fileName = () => `${cleanName()}.gen${S.summary?.layers ?? 0}.json`;
 
 function download() {
   const a = document.createElement("a");
@@ -268,7 +270,7 @@ async function saveToGame() {
 
 async function setImage(blob, name) {
   S.bitmap = await createImageBitmap(blob);
-  S.name = (name || "sticker").replace(/\.[^.]+$/, "");
+  S.name = (name || "sticker").replace(/\.[^.]+$/, ""); $("name").value = S.name;
   const c = $("src"), x = c.getContext("2d");
   x.fillStyle = `rgb(${S.paint.map(v => Math.round(v * 255)).join(",")})`; x.fillRect(0, 0, c.width, c.height);
   const k = c.width / Math.max(S.bitmap.width, S.bitmap.height), w = S.bitmap.width * k, h = S.bitmap.height * k;
