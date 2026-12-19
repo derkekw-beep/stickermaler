@@ -75,8 +75,8 @@ async function optimise(T, iters, lrA, lrB, softA, softB, prog) {
 }
 
 // Fehlerbild im 256er-Raster -> neue Formen dort, wo es am meisten fehlt
-async function addShapes(T, labels, count, allowRect) {
-  const eng = S.eng, img = await eng.readView(S.ana, 0.5), n = T.R * T.R;
+async function addShapes(T, labels, count, allowRect, soft = 0.5) {
+  const eng = S.eng, view = (S.views[T.R] ||= eng.makeView(T.R)), img = await eng.readView(view, soft), n = T.R * T.R;
   const err = new Float32Array(n); let mean = 0, nf = 0;
   for (let i = 0; i < n; i++) {
     let e = 0; const tr = img[i * 4 + 3] - (1 - T.alpha[i]);
@@ -96,11 +96,11 @@ async function addShapes(T, labels, count, allowRect) {
   return regs.length;
 }
 
-async function prune(T, keep) {
+async function prune(T, keep, soft = 0.5) {
   const eng = S.eng;
   if (eng.N <= keep) return;
   eng.setTarget(T.R, T.tgt);
-  const g = await eng.evalGrad({ soft: 0.5 });
+  const g = await eng.evalGrad({ soft });
   const order = Array.from({ length: eng.N }, (_, i) => i).sort((a, b) => g[a * NP + 9] - g[b * NP + 9]);
   const drop = new Set(order.slice(0, eng.N - keep));
   const out = new Float32Array(keep * NP); let o = 0;
@@ -122,7 +122,7 @@ async function score(T) {
 
 export async function generate(N, allowRect) {
   if (S.running || !S.bitmap) return;
-  S.running = true; S.stop = false; S.result = null; S.iters = 0; S.log = [];
+  S.running = true; S.stop = false; S.result = null; S.iters = 0; S.log = []; S.labels = {};
   $("start").textContent = "Stopp"; $("save").disabled = true; $("download").disabled = true;
   const t0 = performance.now(), eng = S.eng;
   const mark = m => { S.log.push(`${((performance.now() - t0) / 1000).toFixed(2)} s  ${m}`); };
@@ -139,7 +139,7 @@ export async function generate(N, allowRect) {
     mark(`Start: ${regs.length} Formen aus Farbflächen`);
     // Wachstum: optimieren, dann dort nachlegen, wo es fehlt
     const plan = [[256, 64, 0.25], [256, 64, 0.2], [384, 64, 0.15], [384, 64, 0.1], [384, 48, 0]];
-    const total = plan.reduce((a, b) => a + b[1], 0) + 48 + 48 + 160 + 64 + HI + 24;
+    const total = plan.reduce((a, b) => a + b[1], 0) + 48 + 48 + 48 + 64 + HI + 24;
     const prog = base => f => { bar((base + f * 0) / total); };
     let base = 0;
     for (const [R, it, share] of plan) {
@@ -150,29 +150,31 @@ export async function generate(N, allowRect) {
       base += it;
       if (share > 0 && !S.stop) { const k = await addShapes(A, labels, Math.round(N * share), allowRect); mark(`+${k} Formen -> ${eng.N}`); }
     }
-    // Ausduennen auf die Zielzahl in zwei Schritten
-    for (const keep of [Math.round((eng.N + N) / 2), N]) {
-      if (S.stop) break;
-      await prune(T[512], Math.min(eng.N, Math.max(N, keep)));
-      mark(`ausgedünnt auf ${eng.N}`);
-      status(`Optimierung: ${eng.N} Formen ...`);
-      const b0 = base;
-      await optimise(T[512], 48, 1.0, 0.5, 0.8, 0.7, f => bar((b0 + f * 48) / total));
-      base += 48;
-    }
-    if (!S.stop) {
-      status(`Feinschliff: ${eng.N} Formen ...`);
-      const b0 = base;
-      await optimise(T[512], 160, 1.0, 0.3, 0.7, 0.5, f => bar((b0 + f * 160) / total));
-      base += 160;
-      if (Q.has("mess")) { const s0 = await score(T[1400]); mark(`vor Schärfen: ${s0.object.toFixed(2)} dB`); }
-      // Schaerfen: in voller Aufloesung mit harten Kanten, so wie das Spiel die Formen zeichnet
-      status(`Schärfen: ${eng.N} Formen ...`);
-      await optimise(T[768], 64, 0.4, 0.2, 0.5, 0.4, f => bar((b0 + 160 + f * 64) / total));
-      await optimise(T[1400], HI, 0.25, 0.02, 0.45, SHARP, f => bar((b0 + 224 + f * HI) / total));
-      base += 64 + HI;
-      if (Q.has("mess")) { const s0 = await score(T[1400]); mark(`nach Schärfen: ${s0.object.toFixed(2)} dB`); }
-    }
+    const step = async (R, it, a, b, s0, s1, text) => {
+      if (S.stop) return;
+      status(`${text}: ${eng.N} Formen ...`);
+      const b0 = base; await optimise(T[R], it, a, b, s0, s1, f => bar((b0 + f * it) / total)); base += it;
+    };
+    // Feine Details: Fehler in hoeherer Aufloesung suchen und dort kleine Formen nachlegen
+    const detail = async (R, share) => {
+      if (S.stop) return;
+      const D = T[R], m = R * R, f2 = new Uint8Array(m);
+      for (let i = 0; i < m; i++) f2[i] = D.alpha[i] > 0.5 ? 1 : 0;
+      const lab = (S.labels[R] ||= colorLabels(D.rgb, f2, m).labels);
+      const k = await addShapes(D, lab, Math.round(N * share), allowRect, 0.4); mark(`Details ${R}: +${k} Formen -> ${eng.N}`);
+    };
+    const cut = async (R, keep, soft) => { if (S.stop) return; await prune(T[R], Math.min(eng.N, Math.max(N, Math.round(keep))), soft); mark(`ausgedünnt auf ${eng.N}`); };
+    await cut(512, N * 1.08, 0.5);
+    await step(512, 48, 1.0, 0.5, 0.8, 0.6, "Optimierung");
+    await detail(512, 0.12);
+    await step(512, 48, 1.0, 0.5, 0.7, 0.5, "Optimierung");
+    await cut(768, N * 1.04, 0.4);
+    await step(768, 48, 0.6, 0.3, 0.6, 0.45, "Details");
+    await detail(768, 0.12);
+    await step(768, 64, 0.6, 0.25, 0.5, 0.4, "Details");
+    await cut(1400, N, SHARP);
+    // Schaerfen: in voller Aufloesung mit harten Kanten, so wie das Spiel die Formen zeichnet
+    await step(1400, HI, 0.25, 0.02, 0.45, SHARP, "Schärfen");
     mark("Optimierung fertig");
     // auf ganze Zahlen des Spielformats runden, danach nur noch die Farben nachziehen
     eng.setTarget(1400, T[1400].tgt);
@@ -288,7 +290,7 @@ async function main() {
   }
   try {
     S.eng = await Engine.create($("out"));
-    S.view = S.eng.makeView(CANVAS); S.big = S.view; S.ana = S.eng.makeView(256);
+    S.view = S.eng.makeView(CANVAS); S.big = S.view; S.views = {};
   } catch (e) { status(e.message); S.error = e.message; return; }
   status("Bild hierher ziehen oder auf das linke Feld klicken.");
   const drop = $("drop"), file = $("file");
