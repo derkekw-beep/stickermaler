@@ -1,5 +1,5 @@
 // WebGPU-Kern: kachelweiser Renderer mit von Hand hergeleiteten Ableitungen, Adam auf der Grafikkarte.
-// Formen: Art 0 = Ellipse, Art 1 = Rechteck. Parameter je Form (10 Werte):
+// Formen: Art 0 = Ellipse, Art 1 = Rechteck, Art 2 = Linie (Strich mit runden Enden: halbe Dicke ry/32, halbe Laenge rx). Parameter je Form (10 Werte):
 //   cx, cy, log rx, log ry, Drehung, Farb-Logits r g b, Deckkraft-Logit, Art
 export const CANVAS = 1400;      // Spiel-Leinwand in Pixeln
 export const A_MIN = 0.12, A_MAX = 0.995;
@@ -39,6 +39,14 @@ fn sdf(sh: Sh, X: f32, Y: f32) -> f32 {
   if (sh.kind == 1u) {
     return min(sh.rx - abs(xr), sh.ry - abs(yr));
   }
+  if (sh.kind == 2u) {
+    let A = sh.rx / 32.0; let B = sh.ry / 32.0;
+    let p = abs(xr) - sh.rx * 0.96875;
+    if (p <= 0.0) { return B - abs(yr); }
+    let r = sqrt(p * p / (A * A) + yr * yr / (B * B));
+    let h = sqrt(p * p / (A * A * A * A) + yr * yr / (B * B * B * B));
+    return (1.0 - r) * r / h;
+  }
   let uu = xr / sh.rx; let vv = yr / sh.ry;
   let q = uu * uu + vv * vv;
   let h = sqrt(uu * uu / (sh.rx * sh.rx) + vv * vv / (sh.ry * sh.ry) + 1e-12);
@@ -58,6 +66,32 @@ fn sdfGrad(sh: Sh, X: f32, Y: f32) -> D {
       let sg = -sign(yr);
       o.d = b; o.dcx = sg * sh.s; o.dcy = sg * (-sh.c); o.dth = sg * (-xr); o.dlrx = 0.0; o.dlry = sh.ry;
     }
+    return o;
+  }
+  if (sh.kind == 2u) {
+    let A = sh.rx / 32.0; let B = sh.ry / 32.0;
+    let p = abs(xr) - sh.rx * 0.96875;
+    if (p <= 0.0) {
+      let sg = -sign(yr);
+      o.d = B - abs(yr); o.dcx = sg * sh.s; o.dcy = sg * (-sh.c); o.dth = sg * (-xr); o.dlrx = 0.0; o.dlry = B;
+      return o;
+    }
+    let A2 = A * A; let B2 = B * B;
+    let r = sqrt(p * p / A2 + yr * yr / B2);
+    let h = sqrt(p * p / (A2 * A2) + yr * yr / (B2 * B2));
+    let d = (1.0 - r) * r / h;
+    let k1 = (1.0 - 2.0 * r) / h; let k2 = d / h;
+    let dp = k1 * p / (A2 * r) - k2 * p / (A2 * A2 * h);
+    let dy = k1 * yr / (B2 * r) - k2 * yr / (B2 * B2 * h);
+    let dA = -k1 * p * p / (A2 * A * r) + k2 * 2.0 * p * p / (A2 * A2 * A * h);
+    let dB = -k1 * yr * yr / (B2 * B * r) + k2 * 2.0 * yr * yr / (B2 * B2 * B * h);
+    let sx = sign(xr);
+    o.d = d;
+    o.dcx = dp * sx * (-sh.c) + dy * sh.s;
+    o.dcy = dp * sx * (-sh.s) + dy * (-sh.c);
+    o.dth = dp * sx * yr + dy * (-xr);
+    o.dlrx = dp * (-sh.rx * 0.96875) + dA * A;
+    o.dlry = dB * B;
     return o;
   }
   let uu = xr / sh.rx; let vv = yr / sh.ry;
@@ -256,7 +290,7 @@ export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false
   const tileOff = new Uint32Array(T + 1);
   for (let i = 0; i < N; i++) {
     const b = i * NP;
-    const rx = Math.exp(p[b + 2]) * (1 + grow), ry = Math.exp(p[b + 3]) * (1 + grow);
+    const rx = Math.exp(p[b + 2]) * (1 + grow), ry = Math.exp(p[b + 3]) * (1 + grow) * (p[b + 9] >= 1.5 ? 1 / 32 : 1);
     const c = Math.cos(p[b + 4]), s = Math.sin(p[b + 4]);
     let ex, ey;
     if (p[b + 9] >= 0.5) { ex = rx * Math.abs(c) + ry * Math.abs(s); ey = rx * Math.abs(s) + ry * Math.abs(c); }

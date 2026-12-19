@@ -1,6 +1,6 @@
 // Startformen aus Farbflaechen: Bild in Farbgruppen zerlegen, zusammenhaengende Flaechen suchen,
 // je Flaeche Ellipse oder Rechteck direkt aus Schwerpunkt und Streuung berechnen.
-import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js";
+import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=6";
 
 function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -46,7 +46,7 @@ export function colorLabels(rgb, fg, n, k = 28, iters = 8) {
 }
 
 // Form aus den Pixeln einer Flaeche. Liefert auch, wie schlecht die Form die Flaeche trifft.
-function fit(pix, w, allowRect) {
+function fit(pix, w, allowRect, allowLine = false) {
   const n = pix.length;
   let mx = 0, my = 0;
   for (let i = 0; i < n; i++) { mx += pix[i] % w; my += (pix[i] / w) | 0; }
@@ -69,13 +69,17 @@ function fit(pix, w, allowRect) {
   }
   const errE = (n - inE) + Math.max(0, Math.PI * erx * ery - inE);
   const errR = (n - inR) + Math.max(0, 4 * rrx * rry - inR);
+  // duenne lange Flaeche -> Linie (Strich mit runden Enden; ry = 16 x Dicke, so will es das Spiel)
+  const wid = Math.sqrt(12 * l2), k = CANVAS / w;
+  if (allowLine && 2 * rrx >= 4 * wid && wid * k <= 16 && errR <= errE * 1.15)
+    return { mx, my, th, c, s, rx: rrx + wid / 2, ry: 16 * wid, kind: 2, err: errR };
   const rect = allowRect && errR < errE * 0.9;
   return { mx, my, th, c, s, rx: rect ? rrx : erx, ry: rect ? rry : ery, kind: rect ? 1 : 0, err: rect ? errR : errE };
 }
 
 // labels: Int32 je Pixel (-1 = nicht verwenden). weight: Float32 je Pixel oder null (dann zaehlt die Flaeche).
 // Liefert hoechstens maxCount Flaechen mit Form; grosse zuerst.
-export function proposeRegions({ w, h, labels, weight = null, maxCount, minArea = 3, allowRect = true }) {
+export function proposeRegions({ w, h, labels, weight = null, maxCount, minArea = 3, allowRect = true, allowLine = false }) {
   const n = w * h, seen = new Uint8Array(n), stack = new Int32Array(n);
   let regs = [];
   for (let start = 0; start < n; start++) {
@@ -96,7 +100,7 @@ export function proposeRegions({ w, h, labels, weight = null, maxCount, minArea 
   for (const r of regs) { r.mass = mass(r); }
   regs.sort((a, b) => b.mass - a.mass);
   if (regs.length > maxCount) regs = regs.slice(0, maxCount);
-  for (const r of regs) { r.f = fit(r.pix, w, allowRect); r.prio = r.f.err * r.mass / r.pix.length; }
+  for (const r of regs) { r.f = fit(r.pix, w, allowRect, allowLine); r.prio = r.f.err * r.mass / r.pix.length; }
   // schlecht getroffene Flaechen entlang ihrer Hauptachse teilen, bis die Anzahl erreicht ist
   while (regs.length < maxCount) {
     let bi = -1, bp = 0;
@@ -108,7 +112,7 @@ export function proposeRegions({ w, h, labels, weight = null, maxCount, minArea 
     const r = regs[bi], f = r.f, a = [], b = [];
     for (const p of r.pix) { ((p % w - f.mx) * f.c + (((p / w) | 0) - f.my) * f.s < 0 ? a : b).push(p); }
     if (a.length < minArea || b.length < minArea) { r.prio = 0; r.f.err = 0; continue; }
-    const mk = px => { const q = { pix: Int32Array.from(px) }; q.mass = mass(q); q.f = fit(q.pix, w, allowRect); q.prio = q.f.err * q.mass / q.pix.length; return q; };
+    const mk = px => { const q = { pix: Int32Array.from(px) }; q.mass = mass(q); q.f = fit(q.pix, w, allowRect, allowLine); q.prio = q.f.err * q.mass / q.pix.length; return q; };
     regs[bi] = mk(a); regs.push(mk(b));
   }
   regs.sort((a, b) => b.pix.length - a.pix.length);

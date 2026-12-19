@@ -1,14 +1,17 @@
 // Zahlenprobe: Ableitungen der Grafikkarte gegen die Vergleichsrechnung und gegen Differenzenquotienten.
-import { Engine, CANVAS, NP } from "./gpu.js";
-import { refLossGrad } from "./ref.js";
+import { Engine, CANVAS, NP } from "./gpu.js?v=6";
+import { refLossGrad } from "./ref.js?v=6";
 
 export async function selfTest(log) {
-  const R = 64, N = 16, soft = 0.8;
+  const R = 64, N = 18, soft = 0.8;
   let s = 12345; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const p = new Float32Array(N * NP);
   for (let i = 0; i < N; i++) {
-    p.set([200 + rnd() * 1000, 200 + rnd() * 1000, Math.log(60 + rnd() * 300), Math.log(60 + rnd() * 300), rnd() * 6.28,
-      rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 3 - 1, i % 2], i * NP);
+    const kind = i % 3;   // 0 Ellipse, 1 Rechteck, 2 Linie (dick genug fuer das grobe Pruefraster)
+    // Linien: lang und so dick, dass das grobe Pruefraster sie sieht; Endkappen etwa rund (rx/32 gegen ry/32)
+    const lrx = kind === 2 ? 600 + rnd() * 600 : 60 + rnd() * 300, lry = kind === 2 ? lrx * (0.6 + rnd()) : 60 + rnd() * 300;
+    p.set([200 + rnd() * 1000, 200 + rnd() * 1000, Math.log(lrx), Math.log(lry), rnd() * 6.28,
+      rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 3 - 1, kind], i * NP);
   }
   const tgt = new Float32Array(R * R * 5);
   for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
@@ -31,7 +34,7 @@ export async function selfTest(log) {
   log(`Ableitungen Grafikkarte gegen Vergleich: groesste Abweichung ${(maxRel * 100).toFixed(3)} %  (${worst})`);
   // Differenzenquotient gegen die Vergleichsrechnung
   let maxFd = 0, worstFd = "";
-  for (let i = 0; i < N; i += 3) for (let j = 0; j < 9; j++) {
+  for (let i = 0; i < N; i += 2) for (let j = 0; j < 9; j++) {
     const h = j < 2 ? 0.05 : 1e-4, q = Float64Array.from(p);
     q[i * NP + j] += h; const lp = refLossGrad(q, N, R, tgt, soft, false).loss;
     q[i * NP + j] -= 2 * h; const lm = refLossGrad(q, N, R, tgt, soft, false).loss;
@@ -42,7 +45,7 @@ export async function selfTest(log) {
   log(`Vergleich gegen Differenzenquotient: groesste Abweichung ${(maxFd * 100).toFixed(3)} %  (${worstFd})`);
   // Entfernungskosten: Form wirklich weglassen und nachrechnen
   let maxCost = 0;
-  for (const i of [0, 5, 11, 15]) {
+  for (const i of [0, 5, 11, 17]) {
     const q = new Float64Array((N - 1) * NP);
     q.set(Array.from(p).slice(0, i * NP)); q.set(Array.from(p).slice((i + 1) * NP), i * NP);
     const real = refLossGrad(q, N - 1, R, tgt, soft, false).loss - ref.loss;

@@ -1,11 +1,11 @@
-import { Engine, CANVAS, A_MIN, A_MAX, NP } from "./gpu.js";
-import { colorLabels, proposeRegions, regionsToParams } from "./init.js";
+import { Engine, CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=6";
+import { colorLabels, proposeRegions, regionsToParams } from "./init.js?v=6";
 
 const $ = id => document.getElementById(id);
 const BG = [64 / 255, 40 / 255, 40 / 255];          // Untergrund, auf dem das Spiel den Sticker anlegt
 const GAME_PATH = "%USERPROFILE%\\AppData\\LocalLow\\CarX Technologies\\CarX Drift Racing Online 2\\Generated_Stickers";
 const sig = x => 1 / (1 + Math.exp(-x));
-const HI = +(new URLSearchParams(location.search).get('hi') || 160), QR = +(new URLSearchParams(location.search).get('qr') || 2);
+let HI = 1200; const QR = +(new URLSearchParams(location.search).get('qr') || 2);
 const SHARP = 0.3;                                  // Kantenschaerfe wie im Spiel (in Pixeln des 1400er-Rasters)
 const Q = new URLSearchParams(location.search);
 const S = { bitmap: null, name: "sticker", eng: null, view: null, ana: null, running: false, stop: false, result: null, log: [] };
@@ -87,7 +87,7 @@ async function addShapes(T, labels, count, allowRect, soft = 0.5) {
   mean /= Math.max(nf, 1);
   const thr = Math.max(4e-4, mean), lab = new Int32Array(n);
   for (let i = 0; i < n; i++) lab[i] = (labels[i] >= 0 && err[i] > thr) ? labels[i] : -1;
-  const regs = proposeRegions({ w: T.R, h: T.R, labels: lab, weight: err, maxCount: count, minArea: 2, allowRect });
+  const regs = proposeRegions({ w: T.R, h: T.R, labels: lab, weight: err, maxCount: count, minArea: 2, allowRect, allowLine: S.line });
   if (!regs.length) return 0;
   const add = regionsToParams(regs, T.R, T.rgb);
   const all = new Float32Array(eng.cpu.length + add.length);
@@ -120,8 +120,10 @@ async function score(T) {
   return { all: db(all / n), object: db(obj / Math.max(no, 1)) };
 }
 
-export async function generate(N, allowRect) {
+export async function generate(N, allowRect, allowLine = true) {
   if (S.running || !S.bitmap) return;
+  S.line = allowLine;
+  HI = +(Q.get("hi") || $("quality").value || 1200);
   S.running = true; S.stop = false; S.result = null; S.iters = 0; S.log = []; S.labels = {};
   $("start").textContent = "Stopp"; $("save").disabled = true; $("download").disabled = true;
   const t0 = performance.now(), eng = S.eng;
@@ -132,7 +134,7 @@ export async function generate(N, allowRect) {
     const A = T[256], n = 256 * 256, fg = new Uint8Array(n);
     for (let i = 0; i < n; i++) fg[i] = A.alpha[i] > 0.5 ? 1 : 0;
     const { labels } = colorLabels(A.rgb, fg, n);
-    const regs = proposeRegions({ w: 256, h: 256, labels, maxCount: Math.round(N * 0.5), minArea: 3, allowRect });
+    const regs = proposeRegions({ w: 256, h: 256, labels, maxCount: Math.round(N * 0.5), minArea: 3, allowRect, allowLine: S.line });
     if (!regs.length) throw new Error("Das Bild ist leer oder vollständig durchsichtig.");
     const p0 = regionsToParams(regs, 256, A.rgb);
     eng.uploadParams(p0, regs.length);
@@ -223,7 +225,8 @@ function toJson(p, N) {
       data: [Math.round(p[b]), Math.round(p[b + 1]), Math.max(1, Math.round(Math.exp(p[b + 2]))), Math.max(1, Math.round(Math.exp(p[b + 3]))), deg],
       color: [5, 6, 7].map(j => Math.round(sig(p[b + j]) * 255)).concat(Math.round((A_MIN + (A_MAX - A_MIN) * sig(p[b + 8])) * 255)),
       score: 0 };
-    if (p[b + 9] >= 0.5) sh.vinyl = "PrimitivesA_kvadrat_1";
+    const kind = Math.round(p[b + 9]);
+    if (kind === 1) sh.vinyl = "PrimitivesA_kvadrat_1"; else if (kind === 2) sh.vinyl = "PrimitivesA_Lineart_1";
     shapes.push(sh);
   }
   return JSON.stringify({ shapes }, null, 2);
@@ -284,7 +287,7 @@ async function main() {
   $("path").textContent = GAME_PATH;
   const q = new URLSearchParams(location.search);
   if (q.has("test")) {
-    const { selfTest } = await import("./selftest.js");
+    const { selfTest } = await import("./selftest.js?v=6");
     const lines = []; S.test = lines;
     try { S.testOk = await selfTest(m => { lines.push(m); status(lines.join(" | ")); }); } catch (e) { lines.push("Fehler: " + (e.stack || e)); S.testOk = false; }
     $("hint").textContent = lines.join("\n");
@@ -303,13 +306,16 @@ async function main() {
   addEventListener("paste", e => { const f = [...e.clipboardData.files][0]; if (f) setImage(f, f.name || "sticker"); });
   $("start").addEventListener("click", () => {
     if (S.running) { S.stop = true; return; }
-    generate(Math.min(3000, Math.max(10, +$("layers").value || 900)), $("shapes").value === "rect");
+    const v = $("shapes").value;
+    generate(Math.min(3000, Math.max(10, +$("layers").value || 900)), v === "all" || v === "rect", v === "all" || v === "eline");
   });
+  $("layerSlider").addEventListener("input", () => { $("layers").value = $("layerSlider").value; });
+  $("layers").addEventListener("input", () => { $("layerSlider").value = $("layers").value; });
   $("download").addEventListener("click", download);
   $("save").addEventListener("click", saveToGame);
   if (q.has("auto")) {
     const r = await fetch(q.get("auto")); await setImage(await r.blob(), q.get("auto").split("/").pop());
-    await generate(+(q.get("n") || 900), q.get("shapes") !== "ellipse");
+    await generate(+(q.get("n") || 900), q.get("shapes") !== "ellipse", q.get("lines") === "1");
   }
 }
 main();

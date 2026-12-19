@@ -1,12 +1,12 @@
 // Langsame Vergleichsrechnung auf dem Prozessor (doppelte Genauigkeit, ohne Kacheln) fuer die Zahlenprobe.
-import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js";
+import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=6";
 
 const sig = x => 1 / (1 + Math.exp(-x));
 
 function load(p, i) {
   const b = i * NP;
   return { cx: p[b], cy: p[b + 1], rx: Math.exp(p[b + 2]), ry: Math.exp(p[b + 3]), c: Math.cos(p[b + 4]), s: Math.sin(p[b + 4]),
-    col: [sig(p[b + 5]), sig(p[b + 6]), sig(p[b + 7])], a: A_MIN + (A_MAX - A_MIN) * sig(p[b + 8]), kind: p[b + 9] >= 0.5 ? 1 : 0 };
+    col: [sig(p[b + 5]), sig(p[b + 6]), sig(p[b + 7])], a: A_MIN + (A_MAX - A_MIN) * sig(p[b + 8]), kind: Math.round(p[b + 9]) };
 }
 
 function sdfGrad(sh, X, Y) {
@@ -15,6 +15,17 @@ function sdfGrad(sh, X, Y) {
     const a = sh.rx - Math.abs(xr), b = sh.ry - Math.abs(yr);
     if (a < b) { const sg = -Math.sign(xr); return { d: a, dcx: sg * -sh.c, dcy: sg * -sh.s, dth: sg * yr, dlrx: sh.rx, dlry: 0 }; }
     const sg = -Math.sign(yr); return { d: b, dcx: sg * sh.s, dcy: sg * -sh.c, dth: sg * -xr, dlrx: 0, dlry: sh.ry };
+  }
+  if (sh.kind === 2) {
+    const A = sh.rx / 32, B = sh.ry / 32, p = Math.abs(xr) - sh.rx * 0.96875;
+    if (p <= 0) { const sg = -Math.sign(yr); return { d: B - Math.abs(yr), dcx: sg * sh.s, dcy: sg * -sh.c, dth: sg * -xr, dlrx: 0, dlry: B }; }
+    const A2 = A * A, B2 = B * B, r = Math.sqrt(p * p / A2 + yr * yr / B2), h = Math.sqrt(p * p / (A2 * A2) + yr * yr / (B2 * B2));
+    const d = (1 - r) * r / h, k1 = (1 - 2 * r) / h, k2 = d / h;
+    const dp = k1 * p / (A2 * r) - k2 * p / (A2 * A2 * h), dy = k1 * yr / (B2 * r) - k2 * yr / (B2 * B2 * h);
+    const dA = -k1 * p * p / (A2 * A * r) + k2 * 2 * p * p / (A2 * A2 * A * h), dB = -k1 * yr * yr / (B2 * B * r) + k2 * 2 * yr * yr / (B2 * B2 * B * h);
+    const sx = Math.sign(xr);
+    return { d, dcx: dp * sx * -sh.c + dy * sh.s, dcy: dp * sx * -sh.s + dy * -sh.c, dth: dp * sx * yr + dy * -xr,
+      dlrx: dp * (-sh.rx * 0.96875) + dA * A, dlry: dB * B };
   }
   const u = xr / sh.rx, v = yr / sh.ry, q = u * u + v * v;
   const h = Math.sqrt(u * u / (sh.rx * sh.rx) + v * v / (sh.ry * sh.ry) + 1e-12);
