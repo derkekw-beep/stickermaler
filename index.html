@@ -35,7 +35,7 @@
 </head>
 <body>
 <main>
-  <h1>StickerMaler <small style="font-weight:400;font-size:.55em;opacity:.6">Fassung 6</small></h1>
+  <h1>StickerMaler <small style="font-weight:400;font-size:.55em;opacity:.6">Fassung 7</small></h1>
   <p class="sub">Macht aus einem Bild einen Sticker aus Ebenen für den Livery-Editor von CarX Drift Racing Online 2. Rechnet auf der Grafikkarte, es wird nichts hochgeladen.</p>
   <div class="views">
     <div class="view"><h2>Vorlage</h2><div id="drop"><canvas id="src" width="1400" height="1400"></canvas></div></div>
@@ -43,8 +43,9 @@
   </div>
   <div class="bar">
     <label>Ebenen<span style="display:flex;gap:8px;align-items:center"><input id="layerSlider" type="range" min="100" max="3000" step="50" value="1500" style="width:220px;padding:0"><input id="layers" type="number" min="10" max="3000" step="50" value="1500" style="width:90px"></span></label>
-    <label>Formen<select id="shapes"><option value="rect">Ellipsen und Rechtecke</option><option value="ellipse">nur Ellipsen</option><option value="all">Ellipsen, Rechtecke, Linien (Versuch)</option><option value="eline">Ellipsen und Linien (Versuch)</option></select></label>
+    <label>Formen<select id="shapes"><option value="ellipse">nur Ellipsen (am besten)</option><option value="rect">Ellipsen und Rechtecke</option><option value="all">Ellipsen, Rechtecke, Linien (Versuch)</option><option value="eline">Ellipsen und Linien (Versuch)</option></select></label>
     <label>Qualität<select id="quality"><option value="300">schnell</option><option value="1200" selected>gut</option><option value="3000">maximal</option></select></label>
+    <label title="Schreibt alle Werte doppelt so fein in die Datei. Noch nicht im Spiel geprüft: Der Sticker kann doppelt so groß ankommen.">Feines Raster (Versuch)<span style="padding:8px 0"><input id="grid" type="checkbox" style="padding:0"></span></label>
     <label>Dateiname<input id="name" type="text" value="sticker" maxlength="60" spellcheck="false" style="width:200px"></label>
     <button id="start" disabled>Erzeugen</button>
     <button id="save" disabled>In Spielordner speichern</button>
@@ -56,6 +57,6 @@
   <p class="path">Spielordner (beim ersten Speichern einmal auswählen): <code id="path"></code></p>
   <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 </main>
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>

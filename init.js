@@ -1,6 +1,6 @@
 // Startformen aus Farbflaechen: Bild in Farbgruppen zerlegen, zusammenhaengende Flaechen suchen,
 // je Flaeche Ellipse oder Rechteck direkt aus Schwerpunkt und Streuung berechnen.
-import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=6";
+import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=7";
 
 function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -73,7 +73,7 @@ function fit(pix, w, allowRect, allowLine = false) {
   const wid = Math.sqrt(12 * l2), k = CANVAS / w;
   if (allowLine && 2 * rrx >= 4 * wid && wid * k <= 16 && errR <= errE * 1.15)
     return { mx, my, th, c, s, rx: rrx + wid / 2, ry: 16 * wid, kind: 2, err: errR };
-  const rect = allowRect && errR < errE * 0.9;
+  const rect = allowRect && errR < errE * (typeof allowRect === "number" ? allowRect : 0.9);
   return { mx, my, th, c, s, rx: rect ? rrx : erx, ry: rect ? rry : ery, kind: rect ? 1 : 0, err: rect ? errR : errE };
 }
 

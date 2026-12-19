@@ -318,7 +318,7 @@ export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false
     }
   }
   if (shapeOff) shapeOff[N] = sp;
-  return { tileOff, tileIdx, shapeOff, shapePairs, pairs, T, tx };
+  return { tileOff, tileIdx, shapeOff, shapePairs, pairs, T, tx, r0, r1, c0, c1 };
 }
 
 export class Engine {
@@ -425,7 +425,7 @@ export class Engine {
     this.q.writeBuffer(this.trainTileIdx, 0, b.tileIdx, 0, Math.max(b.pairs, 1));
     this.q.writeBuffer(this.shapeOff, 0, b.shapeOff);
     this.q.writeBuffer(this.shapePairs, 0, b.shapePairs, 0, Math.max(b.pairs, 1));
-    this.pairs = b.pairs;
+    this.pairs = b.pairs; this.binInfo = b;
   }
 
   _iter(h, train) {
@@ -470,7 +470,7 @@ export class Engine {
     const g = await this._read(this.gradOut, this.stageG, this.N * NP * 4);
     const l = await this._read(this.lossOut, this.stageL, (this.R / TILE) ** 2 * 4);
     let s = 0; for (const x of l) s += x;
-    this.loss = s / (this.R * this.R);
+    this.loss = s / (this.R * this.R); this.tileLoss = l;
     return g;
   }
 

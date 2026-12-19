@@ -1,5 +1,5 @@
 // Langsame Vergleichsrechnung auf dem Prozessor (doppelte Genauigkeit, ohne Kacheln) fuer die Zahlenprobe.
-import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=6";
+import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=7";
 
 const sig = x => 1 / (1 + Math.exp(-x));
 

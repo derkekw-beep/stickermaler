@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>StickerMaler – Messlauf</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #15171b; color: #ddd; margin: 20px; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #333; padding: 4px 10px; text-align: right; } td:first-child, th:first-child { text-align: left; }
+  iframe { width: 900px; height: 700px; position: fixed; left: -5000px; top: 0; }
+</style>
+<h3>Messlauf</h3>
+<p>Aufruf: <code>bench.html?c=auto=test/a.png&amp;n=1500|auto=test/b.png&amp;n=3000&amp;hi=300</code> – jede Einstellung läuft nacheinander.</p>
+<table id="t"><tr><th>Einstellung</th><th>Ebenen</th><th>Zeit s</th><th>Bildtreue dB</th><th>alle Pixel dB</th></tr></table>
+<script type="module">
+// Misst mehrere Einstellungen nacheinander in einem unsichtbaren Rahmen. Ergebnis steht auch in window.__bench.
+const raw = location.search.slice(1).replace(/^c=/, "");
+const runs = decodeURIComponent(raw).split("|").filter(Boolean);
+window.__bench = { done: false, rows: [] };
+// lokal: Zwischenspeicher des Browsers umgehen, damit sicher der aktuelle Code laeuft
+const html = await (await fetch("index.html", { cache: "reload" })).text();
+const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+await Promise.all(["./", "app.js", "gpu.js", "init.js", "ref.js", "selftest.js"].map(f => fetch(f === "./" ? f : `${f}?v=${v}`, { cache: "reload" })));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+for (const qs of runs) {
+  const f = document.createElement("iframe"); f.src = "./?" + qs; document.body.appendChild(f);
+  let row = { qs, timeout: true };
+  for (let i = 0; i < 600; i++) {
+    await sleep(500);
+    const s = f.contentWindow.__sm;
+    if (s && (s.summary || s.error) && !s.running) {
+      let kinds = {};
+      try { for (const x of JSON.parse(s.result).shapes) kinds[x.vinyl || "ellipse"] = (kinds[x.vinyl || "ellipse"] || 0) + 1; } catch (e) {}
+      row = { qs, layers: s.summary?.layers, sec: +(s.summary?.seconds ?? 0).toFixed(1), db: +(s.summary?.psnrObject ?? 0).toFixed(2), all: +(s.summary?.psnrAll ?? 0).toFixed(2), old: +(s.summary?.psnrOld ?? 0).toFixed(2),
+        kinds, err: s.error, gpuErr: s.eng?.lastError, log: s.log };
+      break;
+    }
+  }
+  f.remove();
+  window.__bench.rows.push(row);
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${qs}</td><td>${row.layers ?? "-"}</td><td>${row.sec ?? "-"}</td><td>${row.db ?? "-"}</td><td>${row.all ?? "-"}</td>`;
+  if (row.err || row.gpuErr || row.timeout) tr.innerHTML += `<td style="color:#f66;text-align:left">${row.err || row.gpuErr || "Zeit abgelaufen"}</td>`;
+  document.getElementById("t").appendChild(tr);
+}
+window.__bench.done = true;
+</script>
