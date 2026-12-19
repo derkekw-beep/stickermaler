@@ -5,6 +5,9 @@ const $ = id => document.getElementById(id);
 const BG = [64 / 255, 40 / 255, 40 / 255];          // Untergrund, auf dem das Spiel den Sticker anlegt
 const GAME_PATH = "%USERPROFILE%\\AppData\\LocalLow\\CarX Technologies\\CarX Drift Racing Online 2\\Generated_Stickers";
 const sig = x => 1 / (1 + Math.exp(-x));
+const HI = +(new URLSearchParams(location.search).get('hi') || 160), QR = +(new URLSearchParams(location.search).get('qr') || 2);
+const SHARP = 0.3;                                  // Kantenschaerfe wie im Spiel (in Pixeln des 1400er-Rasters)
+const Q = new URLSearchParams(location.search);
 const S = { bitmap: null, name: "sticker", eng: null, view: null, ana: null, running: false, stop: false, result: null, log: [] };
 window.__sm = S;
 
@@ -66,7 +69,7 @@ async function optimise(T, iters, lrA, lrB, softA, softB, prog) {
     const n = Math.min(8, iters - done);
     await eng.trainChunk(n, hyper(s, softA + (softB - softA) * f));
     S.iters += n;
-    eng.show(S.view, S.paint);
+    eng.show(S.view, S.paint, SHARP);
     prog(f);
   }
 }
@@ -106,7 +109,7 @@ async function prune(T, keep) {
 }
 
 async function score(T) {
-  const img = await S.eng.readView(S.ana, 0.35), n = T.R * T.R;
+  const img = await S.eng.readView(S.big, SHARP), n = T.R * T.R;
   let all = 0, obj = 0, no = 0;
   for (let i = 0; i < n; i++) {
     let e = 0; const tr = img[i * 4 + 3] - (1 - T.alpha[i]);
@@ -125,7 +128,7 @@ export async function generate(N, allowRect) {
   const mark = m => { S.log.push(`${((performance.now() - t0) / 1000).toFixed(2)} s  ${m}`); };
   try {
     status("Bild wird vorbereitet ...");
-    const T = { 256: makeTarget(S.bitmap, 256), 384: makeTarget(S.bitmap, 384), 512: makeTarget(S.bitmap, 512) };
+    const T = {}; for (const R of [256, 384, 512, 768, 1400]) T[R] = makeTarget(S.bitmap, R);
     const A = T[256], n = 256 * 256, fg = new Uint8Array(n);
     for (let i = 0; i < n; i++) fg[i] = A.alpha[i] > 0.5 ? 1 : 0;
     const { labels } = colorLabels(A.rgb, fg, n);
@@ -136,7 +139,7 @@ export async function generate(N, allowRect) {
     mark(`Start: ${regs.length} Formen aus Farbflächen`);
     // Wachstum: optimieren, dann dort nachlegen, wo es fehlt
     const plan = [[256, 64, 0.25], [256, 64, 0.2], [384, 64, 0.15], [384, 64, 0.1], [384, 48, 0]];
-    const total = plan.reduce((a, b) => a + b[1], 0) + 48 + 48 + 240 + 24;
+    const total = plan.reduce((a, b) => a + b[1], 0) + 48 + 48 + 160 + 64 + HI + 24;
     const prog = base => f => { bar((base + f * 0) / total); };
     let base = 0;
     for (const [R, it, share] of plan) {
@@ -160,18 +163,30 @@ export async function generate(N, allowRect) {
     if (!S.stop) {
       status(`Feinschliff: ${eng.N} Formen ...`);
       const b0 = base;
-      await optimise(T[512], 240, 1.0, 0.02, 0.7, 0.4, f => bar((b0 + f * 240) / total));
-      base += 240;
+      await optimise(T[512], 160, 1.0, 0.3, 0.7, 0.5, f => bar((b0 + f * 160) / total));
+      base += 160;
+      if (Q.has("mess")) { const s0 = await score(T[1400]); mark(`vor Schärfen: ${s0.object.toFixed(2)} dB`); }
+      // Schaerfen: in voller Aufloesung mit harten Kanten, so wie das Spiel die Formen zeichnet
+      status(`Schärfen: ${eng.N} Formen ...`);
+      await optimise(T[768], 64, 0.4, 0.2, 0.5, 0.4, f => bar((b0 + 160 + f * 64) / total));
+      await optimise(T[1400], HI, 0.25, 0.02, 0.45, SHARP, f => bar((b0 + 224 + f * HI) / total));
+      base += 64 + HI;
+      if (Q.has("mess")) { const s0 = await score(T[1400]); mark(`nach Schärfen: ${s0.object.toFixed(2)} dB`); }
     }
     mark("Optimierung fertig");
     // auf ganze Zahlen des Spielformats runden, danach nur noch die Farben nachziehen
+    eng.setTarget(1400, T[1400].tgt);
+    for (let r = 0; r < QR && !S.stop; r++) {   // runden, Nachbarn gleichen aus, wieder runden
+      eng.uploadParams(quantise(eng.cpu, eng.N), eng.N); eng.rebin(hyper(0.1, SHARP), 8);
+      for (let i = 0; i < 2; i++) await eng.trainChunk(8, hyper(0.1, SHARP));
+    }
     const q = quantise(eng.cpu, eng.N);
     eng.uploadParams(q, eng.N);
-    eng.setTarget(512, T[512].tgt); eng.rebin({ soft: 0.4 }, 0);
-    for (let i = 0; i < 3; i++) await eng.trainChunk(8, { soft: 0.4, lrPos: 0, lrSize: 0, lrTh: 0, lrCol: 0.02 });
+    eng.setTarget(1400, T[1400].tgt); eng.rebin({ soft: SHARP }, 0);
+    for (let i = 0; i < 3; i++) await eng.trainChunk(8, { soft: SHARP, lrPos: 0, lrSize: 0, lrTh: 0, lrCol: 0.02 });
     S.iters += 24;
-    eng.show(S.view, S.paint);
-    const sc = await score(A);
+    eng.show(S.view, S.paint, SHARP);
+    const sc = await score(T[1400]);
     S.result = toJson(eng.cpu, eng.N);
     const secs = (performance.now() - t0) / 1000;
     mark(`fertig: ${eng.N} Formen, ${S.iters} Schritte`);
@@ -273,7 +288,7 @@ async function main() {
   }
   try {
     S.eng = await Engine.create($("out"));
-    S.view = S.eng.makeView(704); S.ana = S.eng.makeView(256);
+    S.view = S.eng.makeView(CANVAS); S.big = S.view; S.ana = S.eng.makeView(256);
   } catch (e) { status(e.message); S.error = e.message; return; }
   status("Bild hierher ziehen oder auf das linke Feld klicken.");
   const drop = $("drop"), file = $("file");

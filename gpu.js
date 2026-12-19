@@ -315,7 +315,7 @@ export class Engine {
     this.shapeOff = this._buf((n + 1) * 4, S);
     this.stageP = this._buf(n * NP * 4, BU.MAP_READ | BU.COPY_DST);
     this.stageG = this._buf(n * NP * 4, BU.MAP_READ | BU.COPY_DST);
-    this.maxR = 512;
+    this.maxR = CANVAS;
     const maxT = (this.maxR / TILE) ** 2;
     this.tgt = this._buf(this.maxR * this.maxR * 5 * 4, S);
     this.lossOut = this._buf(maxT * 4, S);
