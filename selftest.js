@@ -1,6 +1,6 @@
 // Zahlenprobe: Ableitungen der Grafikkarte gegen die Vergleichsrechnung und gegen Differenzenquotienten.
-import { Engine, CANVAS, NP } from "./gpu.js?v=7";
-import { refLossGrad } from "./ref.js?v=7";
+import { Engine, CANVAS, NP } from "./gpu.js?v=8";
+import { refLossGrad } from "./ref.js?v=8";
 
 export async function selfTest(log) {
   const R = 64, N = 18, soft = 0.8;

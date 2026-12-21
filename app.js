@@ -1,5 +1,5 @@
-import { Engine, CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=7";
-import { colorLabels, proposeRegions, regionsToParams } from "./init.js?v=7";
+import { Engine, CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=8";
+import { colorLabels, proposeRegions, regionsToParams } from "./init.js?v=8";
 
 const $ = id => document.getElementById(id);
 const BG = [64 / 255, 40 / 255, 40 / 255];          // Untergrund, auf dem das Spiel den Sticker anlegt
@@ -180,10 +180,10 @@ async function intSearch(T, passes) {
 export async function generate(N, allowRect, allowLine = true) {
   if (S.running || !S.bitmap) return;
   S.line = allowLine;
-  HI = +(Q.get("hi") || $("quality").value || 1200);
+  HI = +(Q.get("hi") || document.querySelector("[name=quality]:checked").value || 1200);
   S.grid = +(Q.get("qg") || ($("grid").checked ? 2 : 1));
   S.running = true; S.stop = false; S.result = null; S.iters = 0; S.log = []; S.labels = {};
-  $("start").textContent = "Stopp"; $("save").disabled = true; $("download").disabled = true;
+  $("start").textContent = "Stopp"; document.body.classList.add("running"); $("outframe").classList.add("has"); $("hint").textContent = ""; $("save").disabled = true; $("download").disabled = true;
   const t0 = performance.now(), eng = S.eng;
   const mark = m => { S.log.push(`${((performance.now() - t0) / 1000).toFixed(2)} s  ${m}`); };
   try {
@@ -281,7 +281,7 @@ export async function generate(N, allowRect, allowLine = true) {
   } catch (e) {
     console.error(e); status("Fehler: " + e.message); S.error = String(e.stack || e);
   }
-  S.running = false; $("start").textContent = "Erzeugen";
+  S.running = false; $("start").textContent = "Erzeugen"; document.body.classList.remove("running");
 }
 
 // ---------------------------------------------------------------- Spielformat
@@ -326,27 +326,16 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// Ordner des Spiels: einmal waehlen, der Browser merkt ihn sich
-function idb(mode, fn) {
-  return new Promise((res, rej) => {
-    const o = indexedDB.open("stickermaler", 1);
-    o.onupgradeneeded = () => o.result.createObjectStore("kv");
-    o.onerror = () => rej(o.error);
-    o.onsuccess = () => { const tx = o.result.transaction("kv", mode), r = fn(tx.objectStore("kv")); tx.oncomplete = () => res(r.result); tx.onerror = () => rej(tx.error); };
-  });
-}
-
+// Speichern im Spielordner: jedes Mal das Speichern-Fenster zeigen. Der Browser merkt sich ueber die Kennung
+// den zuletzt benutzten Ordner und oeffnet das Fenster beim naechsten Mal wieder dort.
 async function saveToGame() {
-  if (!window.showDirectoryPicker) { $("hint").textContent = "Dieser Browser kann nicht direkt in Ordner schreiben. Bitte „Datei herunterladen“ nehmen."; return; }
+  if (!window.showSaveFilePicker) { $("hint").textContent = "Dieser Browser kann nicht direkt in Ordner schreiben. Bitte „Datei herunterladen“ nehmen."; return; }
   try {
-    let dir = await idb("readonly", s => s.get("gameDir"));
-    if (!dir || (await dir.requestPermission({ mode: "readwrite" })) !== "granted") {
-      dir = await window.showDirectoryPicker({ id: "carx", mode: "readwrite" });
-      await idb("readwrite", s => s.put(dir, "gameDir"));
-    }
-    const fh = await dir.getFileHandle(fileName(), { create: true }), w = await fh.createWritable();
+    const fh = await window.showSaveFilePicker({ id: "carxsticker", suggestedName: fileName(), types: [{ description: "CarX-Sticker", accept: { "application/json": [".json"] } }] });
+    const w = await fh.createWritable();
     await w.write(S.result); await w.close();
-    $("hint").textContent = `Gespeichert: ${dir.name}\\${fileName()} – im Spiel: Livery-Editor → Custom Stickers → „Import generated sticker“.`;
+    localStorage.setItem("saved", "1"); $("pathbox").open = false;   // Weg zum Ordner ist jetzt bekannt
+    $("hint").textContent = `Gespeichert: ${fh.name} – im Spiel: Livery-Editor → Custom Stickers → „Import generated sticker“.`;
   } catch (e) {
     if (e.name !== "AbortError") $("hint").textContent = "Speichern im Ordner ging nicht (" + e.message + "). Bitte „Datei herunterladen“ nehmen und die Datei in den Spielordner legen.";
   }
@@ -355,7 +344,7 @@ async function saveToGame() {
 // ---------------------------------------------------------------- Oberflaeche
 
 async function setImage(blob, name) {
-  S.bitmap = await createImageBitmap(blob);
+  try { S.bitmap = await createImageBitmap(blob); } catch { status("Diese Datei ist kein lesbares Bild. Bitte PNG, JPG oder WebP nehmen."); return; }
   S.name = (name || "sticker").replace(/\.[^.]+$/, ""); $("name").value = S.name;
   const c = $("src"), x = c.getContext("2d");
   x.fillStyle = `rgb(${S.paint.map(v => Math.round(v * 255)).join(",")})`; x.fillRect(0, 0, c.width, c.height);
@@ -367,10 +356,14 @@ async function setImage(blob, name) {
 
 async function main() {
   S.paint = [190 / 255, 30 / 255, 30 / 255];
-  $("path").textContent = GAME_PATH;
+  $("path").textContent = GAME_PATH; $("pathbox").open = !localStorage.getItem("saved");
+  $("copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(GAME_PATH); $("copy").textContent = "Kopiert"; } catch { $("copy").textContent = "Bitte von Hand kopieren"; }
+    setTimeout(() => { $("copy").textContent = "Pfad kopieren"; }, 2000);
+  });
   const q = new URLSearchParams(location.search);
   if (q.has("test")) {
-    const { selfTest } = await import("./selftest.js?v=7");
+    const { selfTest } = await import("./selftest.js?v=8");
     const lines = []; S.test = lines;
     try { S.testOk = await selfTest(m => { lines.push(m); status(lines.join(" | ")); }); } catch (e) { lines.push("Fehler: " + (e.stack || e)); S.testOk = false; }
     $("hint").textContent = lines.join("\n");
@@ -380,12 +373,14 @@ async function main() {
     S.eng = await Engine.create($("out"));
     S.view = S.eng.makeView(CANVAS); S.big = S.view; S.views = {};
   } catch (e) { status(e.message); S.error = e.message; return; }
-  status("Bild hierher ziehen oder auf das linke Feld klicken.");
+  status("Bereit für ein Bild.");
   const drop = $("drop"), file = $("file");
   drop.addEventListener("click", () => file.click());
+  drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } });
   file.addEventListener("change", () => file.files[0] && setImage(file.files[0], file.files[0].name));
-  addEventListener("dragover", e => e.preventDefault());
-  addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) setImage(f, f.name); });
+  addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drag"); });
+  addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drag"); });
+  addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("drag"); const f = e.dataTransfer.files[0]; if (f) setImage(f, f.name); });
   addEventListener("paste", e => { const f = [...e.clipboardData.files][0]; if (f) setImage(f, f.name || "sticker"); });
   $("start").addEventListener("click", () => {
     if (S.running) { S.stop = true; return; }
