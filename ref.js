@@ -1,5 +1,5 @@
 // Langsame Vergleichsrechnung auf dem Prozessor (doppelte Genauigkeit, ohne Kacheln) fuer die Zahlenprobe.
-import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=8";
+import { CANVAS, A_MIN, A_MAX, NP } from "./gpu.js?v=9";
 
 const sig = x => 1 / (1 + Math.exp(-x));
 
@@ -26,6 +26,16 @@ function sdfGrad(sh, X, Y) {
     const sx = Math.sign(xr);
     return { d, dcx: dp * sx * -sh.c + dy * sh.s, dcy: dp * sx * -sh.s + dy * -sh.c, dth: dp * sx * yr + dy * -xr,
       dlrx: dp * (-sh.rx * 0.96875) + dA * A, dlry: dB * B };
+  }
+  if (sh.kind === 3) {
+    const H = 1.73828125 * sh.ry, L = Math.hypot(H, sh.rx), up = yr + 0.90625 * sh.ry, ax = Math.abs(xr), a = 0.83203125 * sh.ry - yr, b = (up * sh.rx - ax * H) / L;
+    const e = sh.rx - ax, sg = -Math.sign(xr);
+    if (up < Math.min(a, b, e)) return { d: up, dcx: sh.s, dcy: -sh.c, dth: -xr, dlrx: 0, dlry: 0.90625 * sh.ry };
+    if (e < Math.min(a, b)) return { d: e, dcx: sg * -sh.c, dcy: sg * -sh.s, dth: sg * yr, dlrx: sh.rx, dlry: 0 };
+    if (a < b) return { d: a, dcx: -sh.s, dcy: sh.c, dth: xr, dlrx: 0, dlry: 0.83203125 * sh.ry };
+    const gx = -Math.sign(xr) * H / L, gy = sh.rx / L;
+    return { d: b, dcx: -gx * sh.c + gy * sh.s, dcy: -gx * sh.s - gy * sh.c, dth: gx * yr - gy * xr,
+      dlrx: sh.rx * (up - b * sh.rx / L) / L, dlry: sh.ry * (0.90625 * sh.rx - ax * 1.73828125 - b * H * 1.73828125 / L) / L };
   }
   const u = xr / sh.rx, v = yr / sh.ry, q = u * u + v * v;
   const h = Math.sqrt(u * u / (sh.rx * sh.rx) + v * v / (sh.ry * sh.ry) + 1e-12);

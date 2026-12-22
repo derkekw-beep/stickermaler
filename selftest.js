@@ -1,13 +1,13 @@
 // Zahlenprobe: Ableitungen der Grafikkarte gegen die Vergleichsrechnung und gegen Differenzenquotienten.
-import { Engine, CANVAS, NP } from "./gpu.js?v=8";
-import { refLossGrad } from "./ref.js?v=8";
+import { Engine, CANVAS, NP } from "./gpu.js?v=9";
+import { refLossGrad } from "./ref.js?v=9";
 
 export async function selfTest(log) {
-  const R = 64, N = 18, soft = 0.8;
+  const R = 64, N = 20, soft = 0.8;
   let s = 12345; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const p = new Float32Array(N * NP);
   for (let i = 0; i < N; i++) {
-    const kind = i % 3;   // 0 Ellipse, 1 Rechteck, 2 Linie (dick genug fuer das grobe Pruefraster)
+    const kind = i % 4;   // 0 Ellipse, 1 Rechteck, 3 Dreieck, 2 Linie (dick genug fuer das grobe Pruefraster)
     // Linien: lang und so dick, dass das grobe Pruefraster sie sieht; Endkappen etwa rund (rx/32 gegen ry/32)
     const lrx = kind === 2 ? 600 + rnd() * 600 : 60 + rnd() * 300, lry = kind === 2 ? lrx * (0.6 + rnd()) : 60 + rnd() * 300;
     p.set([200 + rnd() * 1000, 200 + rnd() * 1000, Math.log(lrx), Math.log(lry), rnd() * 6.28,

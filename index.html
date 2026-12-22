@@ -39,9 +39,13 @@
   #drop { cursor: pointer; }
   #drop::after { content: ""; position: absolute; inset: 0; border: 2px dashed var(--line2); border-radius: 10px; pointer-events: none; }
   #drop.has::after { border-color: transparent; }
-  #drop:hover::after, .drag #drop::after { border-color: var(--acc); }
-  .swap { position: absolute; right: 10px; bottom: 10px; background: rgb(25 27 29 / .85); border-radius: 6px; padding: 4px 10px; font-size: 13px; opacity: 0; }
-  #drop.has:hover .swap, #drop.has:focus-visible .swap { opacity: 1; }
+  #drop:not(.has):hover::after, .drag #drop::after { border-color: var(--acc); }
+  #swap { font: 400 13px var(--body); padding: 1px 10px; border-radius: 6px; margin: -2px 0; }
+  #drop.has { cursor: crosshair; touch-action: none; user-select: none; }
+  #zones { position: absolute; inset: 0; pointer-events: none; }
+  .zone { position: absolute; border: 2px solid var(--acc); border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .5), inset 0 0 0 1px rgb(0 0 0 / .5); }
+  .zone button { position: absolute; top: 4%; right: 4%; width: 26px; height: 26px; padding: 0; line-height: 1; border-radius: 50%; background: var(--panel); border-color: var(--acc); pointer-events: auto; }
+  #tip { margin: 8px 0 0; color: var(--dim); font-size: 14px; }
 
   .panel { background: var(--panel); border-radius: 12px; padding: 18px; display: grid; gap: 18px; }
   .field { display: grid; gap: 7px; min-width: 0; }
@@ -98,18 +102,19 @@
 <body>
 <main>
   <header>
-    <h1>StickerMaler<small>Fassung 8</small></h1>
+    <h1>StickerMaler<small>Fassung 9</small></h1>
     <p>Macht aus einem Bild einen Sticker für CarX Drift Racing Online 2. Dein Bild bleibt auf deinem PC.</p>
   </header>
   <div class="work">
     <div class="views">
       <figure>
-        <figcaption>Vorlage</figcaption>
+        <figcaption>Vorlage <button id="swap" type="button" hidden>Anderes Bild</button></figcaption>
         <div id="drop" class="frame" role="button" tabindex="0" aria-label="Bild auswählen">
           <canvas id="src" width="1400" height="1400"></canvas>
           <div class="empty"><b>Bild hierher ziehen</b>oder klicken, oder mit Strg+V einfügen</div>
-          <span class="swap">Anderes Bild wählen</span>
+          <div id="zones"></div>
         </div>
+        <p id="tip" hidden>Kreise mit der Maus das Gesicht oder andere wichtige Stellen ein. Dort landen mehr Ebenen, das lohnt sich vor allem bei wenigen Ebenen.</p>
       </figure>
       <figure>
         <figcaption>Ergebnis <span>So zeichnet es das Spiel</span></figcaption>
@@ -137,7 +142,7 @@
         <summary>Weitere Einstellungen</summary>
         <div class="field">
           <label for="shapes">Formen</label>
-          <select id="shapes"><option value="ellipse">nur Ellipsen (am besten)</option><option value="rect">Ellipsen und Rechtecke</option><option value="all">Ellipsen, Rechtecke, Linien (Versuch)</option><option value="eline">Ellipsen und Linien (Versuch)</option></select>
+          <select id="shapes"><option value="mix">Ellipsen, Rechtecke, Dreiecke (am besten)</option><option value="rect">Ellipsen und Rechtecke</option><option value="ellipse">nur Ellipsen</option></select>
         </div>
         <label class="check"><input id="grid" type="checkbox"><span>Feines Raster (Versuch)<small>Genauer, aber noch nicht im Spiel geprüft. Der Sticker kann doppelt so groß ankommen.</small></span></label>
       </details>
@@ -158,6 +163,6 @@
   </div>
   <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 </main>
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>

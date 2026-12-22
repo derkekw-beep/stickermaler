@@ -1,10 +1,13 @@
 // WebGPU-Kern: kachelweiser Renderer mit von Hand hergeleiteten Ableitungen, Adam auf der Grafikkarte.
-// Formen: Art 0 = Ellipse, Art 1 = Rechteck, Art 2 = Linie (Strich mit runden Enden: halbe Dicke ry/32, halbe Laenge rx). Parameter je Form (10 Werte):
+// Formen: Art 0 = Ellipse, Art 1 = Rechteck, Art 2 = Linie (Strich mit runden Enden: halbe Dicke ry/32, halbe Laenge rx),
+// Art 3 = Dreieck (Spitze oben bei -0,90625 ry, Grundseite unten bei 0,83203 ry ueber die volle Breite 2 rx).
+// Nachkommaanteil der Art > 0 = Form ist gesperrt und wird vom Optimierer nicht veraendert. Parameter je Form (10 Werte):
 //   cx, cy, log rx, log ry, Drehung, Farb-Logits r g b, Deckkraft-Logit, Art
 export const CANVAS = 1400;      // Spiel-Leinwand in Pixeln
 export const A_MIN = 0.12, A_MAX = 0.995;
 export const TILE = 8;
 export const NP = 10;
+const SLOTS = 32, CH = 64;      // CH: so viele Kachel-Beitraege fasst ein Teilschritt beim Aufsummieren zusammen
 
 const USTRUCT = /* wgsl */`
 struct U {
@@ -46,6 +49,11 @@ fn sdf(sh: Sh, X: f32, Y: f32) -> f32 {
     let r = sqrt(p * p / (A * A) + yr * yr / (B * B));
     let h = sqrt(p * p / (A * A * A * A) + yr * yr / (B * B * B * B));
     return (1.0 - r) * r / h;
+  }
+  if (sh.kind == 3u) {
+    let H = 1.73828125 * sh.ry; let L = sqrt(H * H + sh.rx * sh.rx);
+    let up = yr + 0.90625 * sh.ry; let ax = abs(xr);   // die letzten zwei begrenzen nur den weichen Auslauf an spitzen Ecken
+    return min(min(0.83203125 * sh.ry - yr, (up * sh.rx - ax * H) / L), min(up, sh.rx - ax));
   }
   let uu = xr / sh.rx; let vv = yr / sh.ry;
   let q = uu * uu + vv * vv;
@@ -92,6 +100,26 @@ fn sdfGrad(sh: Sh, X: f32, Y: f32) -> D {
     o.dth = dp * sx * yr + dy * (-xr);
     o.dlrx = dp * (-sh.rx * 0.96875) + dA * A;
     o.dlry = dB * B;
+    return o;
+  }
+  if (sh.kind == 3u) {
+    let H = 1.73828125 * sh.ry; let L = sqrt(H * H + sh.rx * sh.rx);
+    let up = yr + 0.90625 * sh.ry; let ax = abs(xr);
+    let a = 0.83203125 * sh.ry - yr; let b = (up * sh.rx - ax * H) / L;
+    let e = sh.rx - ax;
+    if (up < min(min(a, b), e)) {
+      o.d = up; o.dcx = sh.s; o.dcy = -sh.c; o.dth = -xr; o.dlrx = 0.0; o.dlry = 0.90625 * sh.ry;
+    } else if (e < min(a, b)) {
+      let sg = -sign(xr);
+      o.d = e; o.dcx = sg * (-sh.c); o.dcy = sg * (-sh.s); o.dth = sg * yr; o.dlrx = sh.rx; o.dlry = 0.0;
+    } else if (a < b) {
+      o.d = a; o.dcx = -sh.s; o.dcy = sh.c; o.dth = xr; o.dlrx = 0.0; o.dlry = 0.83203125 * sh.ry;
+    } else {
+      let gx = -sign(xr) * H / L; let gy = sh.rx / L;
+      o.d = b; o.dcx = -gx * sh.c + gy * sh.s; o.dcy = -gx * sh.s - gy * sh.c; o.dth = gx * yr - gy * xr;
+      o.dlrx = sh.rx * (up - b * sh.rx / L) / L;
+      o.dlry = sh.ry * (0.90625 * sh.rx - ax * 1.73828125 - b * H * 1.73828125 / L) / L;
+    }
     return o;
   }
   let uu = xr / sh.rx; let vv = yr / sh.ry;
@@ -193,15 +221,33 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
+// Zwischensummen: die Beitraege einer Form (grosse Formen haben zehntausende Kacheln) werden in Paeckchen gleichzeitig addiert
+const SUM_WGSL = /* wgsl */`
+@group(0) @binding(0) var<storage, read> G: array<f32>;
+@group(0) @binding(1) var<storage, read> chunkOff: array<u32>;
+@group(0) @binding(2) var<storage, read> shapePairs: array<u32>;
+@group(0) @binding(3) var<storage, read_write> GC: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let c = gid.x;
+  if (c >= chunkOff[0]) { return; }
+  var g = array<f32, 10>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  for (var k = chunkOff[c + 1u]; k < chunkOff[c + 2u]; k++) {
+    let b = shapePairs[k] * 10u;
+    for (var j = 0u; j < 10u; j++) { g[j] += G[b + j]; }
+  }
+  for (var j = 0u; j < 10u; j++) { GC[c * 10u + j] = g[j]; }
+}
+`;
+
 const ADAM_WGSL = /* wgsl */`
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read_write> P: array<f32>;
-@group(0) @binding(2) var<storage, read> G: array<f32>;
+@group(0) @binding(2) var<storage, read> GC: array<f32>;
 @group(0) @binding(3) var<storage, read> shapeOff: array<u32>;
-@group(0) @binding(4) var<storage, read> shapePairs: array<u32>;
-@group(0) @binding(5) var<storage, read_write> M: array<f32>;
-@group(0) @binding(6) var<storage, read_write> V: array<f32>;
-@group(0) @binding(7) var<storage, read_write> gradOut: array<f32>;
+@group(0) @binding(4) var<storage, read_write> M: array<f32>;
+@group(0) @binding(5) var<storage, read_write> V: array<f32>;
+@group(0) @binding(6) var<storage, read_write> gradOut: array<f32>;
 ${USTRUCT}
 fn sig(x: f32) -> f32 { return 1.0 / (1.0 + exp(-x)); }
 @compute @workgroup_size(64)
@@ -210,8 +256,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (i >= u.N) { return; }
   var g = array<f32, 10>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   for (var k = shapeOff[i]; k < shapeOff[i + 1u]; k++) {
-    let b = shapePairs[k] * 10u;
-    for (var j = 0u; j < 10u; j++) { g[j] += G[b + j]; }
+    for (var j = 0u; j < 10u; j++) { g[j] += GC[k * 10u + j]; }
   }
   let b = i * 10u;
   for (var j = 5u; j < 8u; j++) { let c = sig(P[b + j]); g[j] *= c * (1.0 - c); }
@@ -219,6 +264,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   g[8] *= (u.aMax - u.aMin) * sa * (1.0 - sa);
   for (var j = 0u; j < 10u; j++) { gradOut[b + j] = g[j]; }
   if ((u.mode & 1u) == 0u) { return; }
+  if (fract(P[b + 9u]) > 0.01) { return; }
   let m9 = i * 9u;
   for (var j = 0u; j < 9u; j++) {
     var lr = u.lrCol;
@@ -281,6 +327,12 @@ struct B { R: u32, p0: u32, p1: u32, p2: u32, bg: vec4f };
 }
 `;
 
+// halbe Ausdehnung einer Form in x und y (Leinwand-Pixel)
+export function extent(p, b, f = 1) {
+  const rx = Math.exp(p[b + 2]) * f, ry = Math.exp(p[b + 3]) * f * ((p[b + 9] | 0) === 2 ? 1 / 32 : 1), c = Math.abs(Math.cos(p[b + 4])), s = Math.abs(Math.sin(p[b + 4]));
+  return p[b + 9] >= 1 ? [rx * c + ry * s, rx * s + ry * c] : [Math.hypot(rx * c, ry * s), Math.hypot(rx * s, ry * c)];
+}
+
 // Formen den Kacheln zuordnen. Liefert Listen je Kachel (aufsteigend = unten -> oben)
 // und, wenn gewuenscht, je Form die Liste ihrer Paare.
 export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false, x0 = 0, y0 = 0, span = CANVAS) {
@@ -290,12 +342,7 @@ export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false
   const tileOff = new Uint32Array(T + 1);
   for (let i = 0; i < N; i++) {
     const b = i * NP;
-    const rx = Math.exp(p[b + 2]) * (1 + grow), ry = Math.exp(p[b + 3]) * (1 + grow) * (p[b + 9] >= 1.5 ? 1 / 32 : 1);
-    const c = Math.cos(p[b + 4]), s = Math.sin(p[b + 4]);
-    let ex, ey;
-    if (p[b + 9] >= 0.5) { ex = rx * Math.abs(c) + ry * Math.abs(s); ey = rx * Math.abs(s) + ry * Math.abs(c); }
-    else { ex = Math.hypot(rx * c, ry * s); ey = Math.hypot(rx * s, ry * c); }
-    ex += margin; ey += margin;
+    let [ex, ey] = extent(p, b, 1 + grow); ex += margin; ey += margin;
     const a0 = Math.max(0, Math.floor((p[b] - ex - x0) / ts)), a1 = Math.min(tx - 1, Math.floor((p[b] + ex - x0) / ts));
     const b0 = Math.max(0, Math.floor((p[b + 1] - ey - y0) / ts)), b1 = Math.min(tx - 1, Math.floor((p[b + 1] + ey - y0) / ts));
     c0[i] = a0; c1[i] = a1; r0[i] = b0; r1[i] = b1;
@@ -306,10 +353,10 @@ export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false
   const pairs = tileOff[T];
   const tileIdx = new Uint32Array(Math.max(pairs, 1));
   const cur = tileOff.slice(0, T);
-  let shapeOff = null, shapePairs = null, sp = 0;
+  let shapeOff = null, shapePairs = null, sp = 0; const chunks = [0];     // chunks[0] = Anzahl Paeckchen, danach deren Anfaenge
   if (withShapeLists) { shapeOff = new Uint32Array(N + 1); shapePairs = new Uint32Array(Math.max(pairs, 1)); }
   for (let i = 0; i < N; i++) {
-    if (shapeOff) shapeOff[i] = sp;
+    if (shapeOff) { shapeOff[i] = chunks.length - 1; if (c1[i] >= 0) for (let n = (r1[i] - r0[i] + 1) * (c1[i] - c0[i] + 1), a = 0; a < n; a += CH) chunks.push(sp + a); }
     if (c1[i] < 0) continue;
     for (let r = r0[i]; r <= r1[i]; r++) for (let q = c0[i]; q <= c1[i]; q++) {
       const pos = cur[r * tx + q]++;
@@ -317,8 +364,8 @@ export function bin(p, N, R, soft, extraPx = 0, grow = 0, withShapeLists = false
       if (shapePairs) shapePairs[sp++] = pos;
     }
   }
-  if (shapeOff) shapeOff[N] = sp;
-  return { tileOff, tileIdx, shapeOff, shapePairs, pairs, T, tx, r0, r1, c0, c1 };
+  if (shapeOff) { shapeOff[N] = chunks[0] = chunks.length - 1; chunks.push(sp); }
+  return { chunks, tileOff, tileIdx, shapeOff, shapePairs, pairs, T, tx, r0, r1, c0, c1 };
 }
 
 export class Engine {
@@ -342,6 +389,7 @@ export class Engine {
     const mk = code => d.createShaderModule({ code });
     this.pGrad = d.createComputePipeline({ layout: "auto", compute: { module: mk(GRAD_WGSL), entryPoint: "main" } });
     this.pAdam = d.createComputePipeline({ layout: "auto", compute: { module: mk(ADAM_WGSL), entryPoint: "main" } });
+    this.pSum = d.createComputePipeline({ layout: "auto", compute: { module: mk(SUM_WGSL), entryPoint: "main" } });
     this.pRender = d.createComputePipeline({ layout: "auto", compute: { module: mk(RENDER_WGSL), entryPoint: "main" } });
     const n = this.maxN;
     this.P = this._buf(n * NP * 4, S); this.M = this._buf(n * 9 * 4, S); this.V = this._buf(n * 9 * 4, S);
@@ -354,7 +402,7 @@ export class Engine {
     this.tgt = this._buf(this.maxR * this.maxR * 5 * 4, S);
     this.lossOut = this._buf(maxT * 4, S);
     this.stageL = this._buf(maxT * 4, BU.MAP_READ | BU.COPY_DST);
-    this.trainU = this._buf(64, BU.UNIFORM | BU.COPY_DST);
+    this.trainU = Array.from({ length: SLOTS }, () => this._buf(64, BU.UNIFORM | BU.COPY_DST));   // je Schritt ein eigener Satz Einstellungen: viele Schritte in einem Auftrag
     this.trainTileOff = this._buf((maxT + 1) * 4, S);
     this.cap = 0; this._growTrain(1 << 17);
     this.cpu = new Float32Array(0); this.N = 0; this.t = 0; this.R = 256;
@@ -374,16 +422,19 @@ export class Engine {
 
   _growTrain(pairs) {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
-    for (const b of [this.G, this.trainTileIdx, this.shapePairs]) b?.destroy();
+    for (const b of [this.G, this.trainTileIdx, this.shapePairs, this.GC, this.chunkOff]) b?.destroy();
+    const nc = Math.ceil(pairs / CH) + this.maxN + 4;
+    this.GC = this._buf(nc * NP * 4, S); this.chunkOff = this._buf(nc * 4, S);
     this.cap = pairs;
     this.G = this._buf(pairs * NP * 4, S);
     this.trainTileIdx = this._buf(pairs * 4, S);
     this.shapePairs = this._buf(pairs * 4, S);
     const d = this.device, e = (b, i) => ({ binding: i, resource: { buffer: b } });
-    this.bgGrad = d.createBindGroup({ layout: this.pGrad.getBindGroupLayout(0),
-      entries: [this.trainU, this.P, this.trainTileOff, this.trainTileIdx, this.tgt, this.G, this.lossOut].map(e) });
-    this.bgAdam = d.createBindGroup({ layout: this.pAdam.getBindGroupLayout(0),
-      entries: [this.trainU, this.P, this.G, this.shapeOff, this.shapePairs, this.M, this.V, this.gradOut].map(e) });
+    this.bgGrad = this.trainU.map(tu => d.createBindGroup({ layout: this.pGrad.getBindGroupLayout(0),
+      entries: [tu, this.P, this.trainTileOff, this.trainTileIdx, this.tgt, this.G, this.lossOut].map(e) }));
+    this.bgAdam = this.trainU.map(tu => d.createBindGroup({ layout: this.pAdam.getBindGroupLayout(0),
+      entries: [tu, this.P, this.GC, this.shapeOff, this.M, this.V, this.gradOut].map(e) }));
+    this.bgSum = d.createBindGroup({ layout: this.pSum.getBindGroupLayout(0), entries: [this.G, this.chunkOff, this.shapePairs, this.GC].map(e) });
   }
 
   makeView(R) {
@@ -425,20 +476,29 @@ export class Engine {
     this.q.writeBuffer(this.trainTileIdx, 0, b.tileIdx, 0, Math.max(b.pairs, 1));
     this.q.writeBuffer(this.shapeOff, 0, b.shapeOff);
     this.q.writeBuffer(this.shapePairs, 0, b.shapePairs, 0, Math.max(b.pairs, 1));
+    this.q.writeBuffer(this.chunkOff, 0, Uint32Array.from(b.chunks));
     this.pairs = b.pairs; this.binInfo = b;
   }
 
-  _iter(h, train) {
-    if (train) this.t++;
-    this._uniform(this.trainU, this.R, train ? 1 : 0, h, this.x0, this.y0, this.span);
-    const enc = this.device.createCommandEncoder();
-    let p = enc.beginComputePass();
-    p.setPipeline(this.pGrad); p.setBindGroup(0, this.bgGrad);
-    p.dispatchWorkgroups(Math.ceil((this.R / TILE) ** 2 / 64)); p.end();
-    p = enc.beginComputePass();
-    p.setPipeline(this.pAdam); p.setBindGroup(0, this.bgAdam);
-    p.dispatchWorkgroups(Math.ceil(this.N / 64)); p.end();
-    this.q.submit([enc.finish()]);
+  // Schritte hintereinander: list = Einstellungen je Schritt, train = false rechnet nur Fehler und Ableitungen
+  _iters(list, train) {
+    for (let a = 0; a < list.length; a += SLOTS) {
+      const enc = this.device.createCommandEncoder(), part = list.slice(a, a + SLOTS);
+      part.forEach((h, i) => {
+        if (train) this.t++;
+        this._uniform(this.trainU[i], this.R, train ? 1 : 0, h, this.x0, this.y0, this.span);
+        let p = enc.beginComputePass();
+        p.setPipeline(this.pGrad); p.setBindGroup(0, this.bgGrad[i]);
+        p.dispatchWorkgroups(Math.ceil((this.R / TILE) ** 2 / 64)); p.end();
+        p = enc.beginComputePass();
+        p.setPipeline(this.pSum); p.setBindGroup(0, this.bgSum);
+        p.dispatchWorkgroups(Math.ceil(this.binInfo.chunks[0] / 64)); p.end();
+        p = enc.beginComputePass();
+        p.setPipeline(this.pAdam); p.setBindGroup(0, this.bgAdam[i]);
+        p.dispatchWorkgroups(Math.ceil(this.N / 64)); p.end();
+      });
+      this.q.submit([enc.finish()]);
+    }
   }
 
   async _read(src, stage, bytes, Type = Float32Array) {
@@ -453,7 +513,7 @@ export class Engine {
 
   // n Optimierungsschritte, danach Parameter zurueckholen und neu zuordnen
   async trainChunk(n, h) {
-    for (let i = 0; i < n; i++) this._iter(h, true);
+    this._iters(Array(n).fill(h), true);
     const T = (this.R / TILE) ** 2;
     const [p, l] = await Promise.all([this._read(this.P, this.stageP, this.N * NP * 4), this._read(this.lossOut, this.stageL, T * 4)]);
     this.cpu = p;
@@ -463,12 +523,20 @@ export class Engine {
     return this.loss;
   }
 
+  // n Schritte am Stueck, danach Fehler je Kachel messen und alles auf einmal zurueckholen (nur eine Wartezeit).
+  // Die Kachel-Zuordnung bekommt dafuer von Anfang an genug Reserve.
+  async trainMany(n, h, end = 1) {
+    this.rebin(h, n * (1 + end) / 2);
+    this._iters(Array.from({ length: n }, (_, i) => { const f = 1 - (1 - end) * i / n; return { soft: h.soft, lrPos: h.lrPos * f, lrSize: h.lrSize * f, lrTh: h.lrTh * f, lrCol: h.lrCol * f }; }), true);
+    this._iters([h], false);
+    [this.cpu, this.tileLoss] = await Promise.all([this._read(this.P, this.stageP, this.N * NP * 4), this._read(this.lossOut, this.stageL, (this.R / TILE) ** 2 * 4)]);
+  }
+
   // Ableitungen und Entfernungskosten ohne Schritt (Spalte 9 = Kosten)
   async evalGrad(h) {
     this.rebin(h, 0);
-    this._iter(h, false);
-    const g = await this._read(this.gradOut, this.stageG, this.N * NP * 4);
-    const l = await this._read(this.lossOut, this.stageL, (this.R / TILE) ** 2 * 4);
+    this._iters([h], false);
+    const [g, l] = await Promise.all([this._read(this.gradOut, this.stageG, this.N * NP * 4), this._read(this.lossOut, this.stageL, (this.R / TILE) ** 2 * 4)]);
     let s = 0; for (const x of l) s += x;
     this.loss = s / (this.R * this.R); this.tileLoss = l;
     return g;
